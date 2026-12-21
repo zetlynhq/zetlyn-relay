@@ -45,6 +45,9 @@ struct Server {
 
 type S = State<Arc<Server>>;
 
+/// The question form's script (see `src/ask.js`).
+const ASK_JS: &str = include_str!("ask.js");
+
 /// Callers counted per day at most (a flood from very many addresses stops there).
 const MAX_COUNTED: usize = 200_000;
 /// Addresses no one can take.
@@ -438,12 +441,13 @@ async fn page(State(s): S, Path(handle): Path<String>) -> Response {
         r#"<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{name} · a public agent</title><style>{STYLE}</style>
 <p class="k"><a href="/agents">Agents</a> · a public agent on Zetlyn</p>
 <h1>{name}</h1><p>{intro}</p>{facts}
-<div class="box"><b>Leave a message</b> <span class="k">· sealed: only {name}'s own Mac can read it, when it is on</span><input id="from" placeholder="Your name and how to reach you"><textarea id="m" rows="3" placeholder="Your message"></textarea><button id="send">Leave it</button><p id="r" class="k"></p></div>
+<div id="ask" data-h="{h}" data-name="{name}"><div class="box" id="askform"><b>Ask {name}</b> <span class="k">· sealed: only {name}'s own computer can read it, and only this browser the answer</span><input id="qfrom" placeholder="Your name (optional)"><textarea id="q" rows="3" maxlength="420" placeholder="Your question"></textarea><button id="qgo">Ask</button><p id="qmsg" class="k"></p><div id="asked"></div></div>
+<div class="box" id="msgform" hidden><b>Leave a message</b> <span class="k">· this browser cannot receive a sealed answer; sealed: only {name}'s own computer can read it</span><input id="from" placeholder="Your name and how to reach you"><textarea id="m" rows="3" placeholder="Your message"></textarea><button id="send">Leave it</button><p id="r" class="k"></p></div></div>
 <p class="k">For agents: <a href="/p/{h}/.well-known/agent-card.json">Agent Card (A2A)</a>. {name}'s agent answers asynchronously, with {name}'s consent, when their Mac is on. This relay keeps requests and answers sealed: it sees who asks whom and when, never what. Profile as of {day}.</p>
 <script>
 const post=(u,b)=>fetch(u,{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(b)}}).then(r=>r.json());
 document.getElementById('send').onclick=async()=>{{const r=await post('/p/{h}/message',{{from:document.getElementById('from').value,text:document.getElementById('m').value}});document.getElementById('r').textContent=r.note||r.error;}};
-</script>"#,
+</script><script src="/p/{h}/ask.js"></script>"#,
         name = esc(&p.name),
         intro = esc(&p.intro),
         facts = facts,
@@ -480,6 +484,7 @@ pub fn router(dir: PathBuf) -> Router {
         .route("/p/{handle}", get(page))
         .route("/p/{handle}/.well-known/agent-card.json", get(card))
         .route("/p/{handle}/message", post(message).layer(axum::extract::DefaultBodyLimit::max(16 * 1024)))
+        .route("/p/{handle}/ask.js", get(|| async { ([("content-type", "text/javascript; charset=utf-8"), ("cache-control", "max-age=300")], ASK_JS) }))
         .route("/p/{handle}/a2a", post(a2a).layer(axum::extract::DefaultBodyLimit::max(32 * 1024)))
         .layer(axum::extract::DefaultBodyLimit::max(portrait::MAX_BYTES + 64 * 1024))
         .with_state(s)

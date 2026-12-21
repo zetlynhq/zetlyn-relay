@@ -54,6 +54,61 @@ pub fn open_with(secret: &[u8; 32], sealed: &str) -> Result<Vec<u8>, String> {
     box_key(&shared, &epk, &to).decrypt(XNonce::from_slice(&b[32..56]), &b[56..]).map_err(|_| "cannot open (another key, or changed)".to_string())
 }
 
+/* ---------- answers for a browser ---------- */
+
+/// A reply key from a browser (a visitor on a profile page, without an agent): X25519 like the
+/// others, but sealed with AES-256-GCM, which every browser can open with WebCrypto (XChaCha20
+/// it cannot).
+pub const WEB: &str = "web1:";
+
+fn web_key(shared: &[u8; 32], epk: &[u8; 32], to: &[u8; 32]) -> aes_gcm::Aes256Gcm {
+    use aes_gcm::KeyInit as _;
+    let mut h = Sha256::new();
+    h.update(b"zetlyn web answer v1\0");
+    h.update(shared);
+    h.update(epk);
+    h.update(to);
+    let k: [u8; 32] = h.finalize().into();
+    aes_gcm::Aes256Gcm::new(&k.into())
+}
+
+/// Seals to a browser's X25519 key: epk (32) ‖ IV (12) ‖ AES-256-GCM ciphertext and tag, base64url.
+pub fn seal_to_web(key: &str, plain: &[u8]) -> Result<String, String> {
+    use aes_gcm::aead::Aead as _;
+    let to: [u8; 32] = unb64(key).and_then(|v| v.try_into().ok()).ok_or("not a browser key")?;
+    let mut eph = [0u8; 32];
+    OsRng.fill_bytes(&mut eph);
+    let epk = MontgomeryPoint::mul_base_clamped(eph).to_bytes();
+    let shared = MontgomeryPoint(to).mul_clamped(eph).to_bytes();
+    let mut iv = [0u8; 12];
+    OsRng.fill_bytes(&mut iv);
+    let ct = web_key(&shared, &epk, &to).encrypt(aes_gcm::Nonce::from_slice(&iv), plain).map_err(|_| "could not seal")?;
+    let mut out = epk.to_vec();
+    out.extend_from_slice(&iv);
+    out.extend_from_slice(&ct);
+    Ok(b64(&out))
+}
+
+/// Opens what was sealed to a browser key (the browser does this itself; here for tests).
+pub fn open_web(secret: &[u8; 32], sealed: &str) -> Result<Vec<u8>, String> {
+    use aes_gcm::aead::Aead as _;
+    let b = unb64(sealed).ok_or("not sealed")?;
+    if b.len() < 32 + 12 + 16 {
+        return Err("too short".into());
+    }
+    let epk: [u8; 32] = b[..32].try_into().unwrap();
+    let shared = MontgomeryPoint(epk).mul_clamped(*secret).to_bytes();
+    web_key(&shared, &epk, &drop_public(secret)).decrypt(aes_gcm::Nonce::from_slice(&b[32..44]), &b[44..]).map_err(|_| "cannot open (another key, or changed)".to_string())
+}
+
+/// Seals an answer to whatever reply key the asker gave: a browser's (`web1:…`) or an agent's.
+pub fn seal(reply_key: &str, plain: &[u8]) -> Result<String, String> {
+    match reply_key.strip_prefix(WEB) {
+        Some(k) => seal_to_web(k, plain),
+        None => seal_to(reply_key, plain),
+    }
+}
+
 /* ---------- the snapshot ---------- */
 
 /// One piece of a portrait's knowledge.
@@ -226,6 +281,16 @@ mod tests {
     fn the_canonical_form_sorts_keys_itself() {
         let a: Value = serde_json::from_str(r#"{"b":1,"a":{"d":[{"z":1,"y":2}],"c":"x"}}"#).unwrap();
         assert_eq!(canonical_json(&a), r#"{"a":{"c":"x","d":[{"y":2,"z":1}]},"b":1}"#);
+    }
+
+    #[test]
+    fn an_answer_for_a_browser_opens_only_with_its_key() {
+        let secret = [9u8; 32];
+        let key = format!("{WEB}{}", b64(&drop_public(&secret)));
+        let sealed = seal(&key, b"the answer").unwrap();
+        assert_eq!(open_web(&secret, &sealed).unwrap(), b"the answer");
+        assert!(open_web(&[1u8; 32], &sealed).is_err());
+        assert!(open_with(&secret, &sealed).is_err(), "not the agents' scheme");
     }
 
     #[test]
