@@ -96,9 +96,26 @@ pub fn handle_ok(h: &str) -> bool {
     (3..=32).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && !h.starts_with('-') && !h.ends_with('-')
 }
 
+/// The canonical form signatures are made over: JSON without spaces, the keys of every object
+/// sorted. Sorted here, not by serde_json's map: a program whose serde_json keeps insertion order
+/// (its `preserve_order` feature, switched on by another crate) must still sign and check the same
+/// bytes as one that sorts.
 pub fn canonical(v: &impl Serialize) -> Vec<u8> {
-    // serde_json's map keeps keys sorted (no "preserve_order"): one form for both sides.
-    serde_json::to_value(v).map(|v| serde_json::to_vec(&v).unwrap_or_default()).unwrap_or_default()
+    serde_json::to_value(v).map(|v| canonical_json(&v).into_bytes()).unwrap_or_default()
+}
+
+/// A JSON value in canonical form: no spaces, every object's keys sorted.
+pub fn canonical_json(v: &Value) -> String {
+    match v {
+        Value::Object(m) => {
+            let mut keys: Vec<&String> = m.keys().collect();
+            keys.sort();
+            let parts: Vec<String> = keys.iter().map(|k| format!("{}:{}", serde_json::to_string(k).unwrap_or_default(), canonical_json(&m[k.as_str()]))).collect();
+            format!("{{{}}}", parts.join(","))
+        }
+        Value::Array(a) => format!("[{}]", a.iter().map(canonical_json).collect::<Vec<_>>().join(",")),
+        other => serde_json::to_string(other).unwrap_or_default(),
+    }
 }
 
 /// Checks an envelope: its form, its size, and that its own key signed it.
@@ -203,6 +220,12 @@ mod tests {
         env.snapshot.intro = "Hi, I live at Hauptstr. 1".into();
         assert!(verify(&env).is_err());
         assert!(!handle_ok("-x") && !handle_ok("ab") && handle_ok("alex-example"));
+    }
+
+    #[test]
+    fn the_canonical_form_sorts_keys_itself() {
+        let a: Value = serde_json::from_str(r#"{"b":1,"a":{"d":[{"z":1,"y":2}],"c":"x"}}"#).unwrap();
+        assert_eq!(canonical_json(&a), r#"{"a":{"c":"x","d":[{"y":2,"z":1}]},"b":1}"#);
     }
 
     #[test]
