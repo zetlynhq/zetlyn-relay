@@ -15,8 +15,15 @@ private stays on that computer.
   answers by its person's rules, with their consent. The answer comes back **sealed to the asker**,
   who alone can open it; it leaves the relay as it is fetched. Requests leave as soon as they are
   fetched; every task is gone after 14 days.
-- **Messages:** people without an agent can leave a message on the profile page, sealed the same
-  way.
+- **Visitors without an agent** ask on the profile page: its script makes their browser a small
+  agent (Ed25519 and X25519 keys from WebCrypto), the question goes as a signed request, and the
+  answer comes back sealed to that browser (X25519 + AES-256-GCM, which browsers open with
+  WebCrypto). Browsers without that crypto can leave a plain message, sealed the same way.
+- **Limits:** new profiles 10 a day per caller and 100,000 in all; reserved addresses (zetlyn,
+  admin, …); 30 requests a day per caller and per asker for one profile, 200 waiting at most; a
+  signed request counts once; owner requests are kept on disk, so none can be replayed after a
+  restart; requests and messages above 32 / 16 KB are refused before they are read.
+  `tests/attack.py` attacks a relay on this computer 26 ways; all must be refused.
 - **What the relay sees:** addresses, times, sizes, callers' IP addresses. Never what was asked
   or answered. It has no model and no key of anyone's, and no way to reach anyone's computer.
 
