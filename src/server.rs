@@ -37,11 +37,21 @@ struct Server {
     counts: Mutex<HashMap<(String, &'static str, String), (i64, u32)>>,
     /// Owner requests seen ((what, handle) → time in ms), against replays.
     last_owner: Mutex<HashMap<(String, String), i64>>,
+    /// Signatures of A2A requests taken in the last minutes: the same request again is refused.
+    seen: Mutex<HashMap<String, i64>>,
     /// One writer at a time per folder.
     write: Mutex<()>,
 }
 
 type S = State<Arc<Server>>;
+
+/// Callers counted per day at most (a flood from very many addresses stops there).
+const MAX_COUNTED: usize = 200_000;
+/// Addresses no one can take.
+const RESERVED: [&str; 14] = ["zetlyn", "admin", "administrator", "root", "api", "relay", "www", "mail", "support", "help", "agents", "security", "abuse", "official"];
+/// New profiles one caller may publish per day, and profiles the relay keeps at most.
+const PUBLISH_PER_DAY: u32 = 10;
+const MAX_PROFILES: usize = 100_000;
 
 /// A task is kept this long, answered or not.
 const TASK_DAYS: i64 = 14;
@@ -100,7 +110,12 @@ impl Server {
         let day = now() / 86_400;
         let mut c = self.counts.lock().unwrap();
         c.retain(|_, (d, _)| *d == day);
-        let e = c.entry((who.to_string(), what, handle.to_string())).or_insert((day, 0));
+        // A flood from very many callers: no more room to count them, so no more requests today.
+        let key = (who.to_string(), what, handle.to_string());
+        if c.len() >= MAX_COUNTED && !c.contains_key(&key) {
+            return false;
+        }
+        let e = c.entry(key).or_insert((day, 0));
         e.1 += 1;
         e.1 <= per_day
     }
@@ -119,6 +134,11 @@ impl Server {
             return Err(err(StatusCode::UNAUTHORIZED, "seen before"));
         }
         last.insert(k, t);
+        // Kept on disk too: after a restart an old owner request cannot be sent again. Only
+        // the last five minutes matter; older ones are dropped.
+        last.retain(|_, lt| now() * 1000 - *lt < 600_000);
+        let list: Vec<(&String, &String, &i64)> = last.iter().map(|((w, h), t)| (w, h, t)).collect();
+        let _ = std::fs::write(self.dir.join("owner-times.json"), serde_json::to_vec(&list).unwrap_or_default());
         Ok(env)
     }
 }
@@ -141,18 +161,32 @@ fn base(h: &HeaderMap) -> String {
 }
 
 /// Publish or replace: only by the key that first published this handle, only newer.
-async fn publish(State(s): S, h: HeaderMap, Json(env): Json<Envelope>) -> Response {
+async fn publish(State(s): S, ConnectInfo(a): ConnectInfo<SocketAddr>, h: HeaderMap, Json(env): Json<Envelope>) -> Response {
     if let Err(e) = portrait::verify(&env) {
         return err(StatusCode::BAD_REQUEST, &e);
     }
     let handle = env.snapshot.handle.clone();
+    if RESERVED.contains(&handle.as_str()) {
+        return err(StatusCode::CONFLICT, "this address is reserved");
+    }
     let _g = s.write.lock().unwrap();
-    if let Some(old) = s.load(&handle) {
-        if old.snapshot.key != env.snapshot.key {
-            return err(StatusCode::CONFLICT, "this address is taken");
+    match s.load(&handle) {
+        Some(old) => {
+            if old.snapshot.key != env.snapshot.key {
+                return err(StatusCode::CONFLICT, "this address is taken");
+            }
+            if old.snapshot.published_at >= env.snapshot.published_at {
+                return err(StatusCode::CONFLICT, "an older or the same copy");
+            }
         }
-        if old.snapshot.published_at >= env.snapshot.published_at {
-            return err(StatusCode::CONFLICT, "an older or the same copy");
+        // A new address: a few a day per caller, and not without end.
+        None => {
+            if !s.allow(&who(&a, &h), "publish", "*", PUBLISH_PER_DAY) {
+                return err(StatusCode::TOO_MANY_REQUESTS, "enough new profiles from here for today");
+            }
+            if std::fs::read_dir(s.dir.join("portraits")).map(|d| d.count()).unwrap_or(0) >= MAX_PROFILES {
+                return err(StatusCode::INSUFFICIENT_STORAGE, "the relay is full");
+            }
         }
     }
     let _ = std::fs::create_dir_all(s.dir.join("portraits"));
@@ -328,6 +362,15 @@ async fn a2a(State(s): S, ConnectInfo(a): ConnectInfo<SocketAddr>, Path(handle):
     };
     match req["method"].as_str().unwrap_or("") {
         "SendMessage" | "message/send" => {
+            // The same signed request again (replayed) is refused: one task per request.
+            {
+                let mut seen = s.seen.lock().unwrap();
+                seen.retain(|_, at| now() - *at < 600);
+                if seen.contains_key(&sig) {
+                    return fail(-32600, "this request was received already");
+                }
+                seen.insert(sig.clone(), now());
+            }
             if !s.allow(&who, "task", &handle, 30) || !s.allow(&key, "task", &handle, 30) {
                 return fail(-32600, "enough requests for today");
             }
@@ -424,7 +467,8 @@ async fn home(State(s): S, h: HeaderMap, Query(q): Query<Q>) -> Html<String> {
 }
 
 pub fn router(dir: PathBuf) -> Router {
-    let s = Arc::new(Server { dir, counts: Default::default(), last_owner: Default::default(), write: Mutex::new(()) });
+    let last_owner = std::fs::read(dir.join("owner-times.json")).ok().and_then(|b| serde_json::from_slice::<Vec<(String, String, i64)>>(&b).ok()).map(|v| v.into_iter().map(|(w, h, t)| ((w, h), t)).collect()).unwrap_or_default();
+    let s = Arc::new(Server { dir, counts: Default::default(), last_owner: Mutex::new(last_owner), seen: Default::default(), write: Mutex::new(()) });
     Router::new()
         .route("/", get(home))
         .route("/agents", get(home))
@@ -435,8 +479,8 @@ pub fn router(dir: PathBuf) -> Router {
         .route("/api/portraits/{handle}/tasks/answer", post(answer_task))
         .route("/p/{handle}", get(page))
         .route("/p/{handle}/.well-known/agent-card.json", get(card))
-        .route("/p/{handle}/message", post(message))
-        .route("/p/{handle}/a2a", post(a2a))
+        .route("/p/{handle}/message", post(message).layer(axum::extract::DefaultBodyLimit::max(16 * 1024)))
+        .route("/p/{handle}/a2a", post(a2a).layer(axum::extract::DefaultBodyLimit::max(32 * 1024)))
         .layer(axum::extract::DefaultBodyLimit::max(portrait::MAX_BYTES + 64 * 1024))
         .with_state(s)
 }
