@@ -1,0 +1,29 @@
+# /etc/systemd/system/zetlyn-relay.service on n1: the relay behind Caddy (zetlyn.com/p/…,
+# /api/portraits…, /agents). Its data in /var/lib/zetlyn-relay; nothing else it may write.
+[Unit]
+Description=Zetlyn relay (public agents)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/srv/zetlyn-relay/zetlyn-relay 7600 /var/lib/zetlyn-relay
+Environment=ZETLYN_RELAY_LISTEN=127.0.0.1
+Environment=ZETLYN_RELAY_TRUST_PROXY=1
+DynamicUser=yes
+StateDirectory=zetlyn-relay
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target

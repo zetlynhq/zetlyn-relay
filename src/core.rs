@@ -1,0 +1,213 @@
+//! What Zetlyn and the relay (`zetlyn relay`, `zetlyn-relay` on a server) share: the public
+//! profile's form and its signature, sealing to a drop key (X25519 + XChaCha20-Poly1305), base64url
+//! and dates. Nothing here touches the kernel or this Mac, so the relay builds on its own
+//! (`relay/`, for Linux).
+
+use chacha20poly1305::{
+    XChaCha20Poly1305, XNonce,
+    aead::{Aead, AeadCore, KeyInit, OsRng, rand_core::RngCore},
+};
+use curve25519_dalek::montgomery::MontgomeryPoint;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+pub fn drop_public(secret: &[u8; 32]) -> [u8; 32] {
+    MontgomeryPoint::mul_base_clamped(*secret).to_bytes()
+}
+
+/* ---------- sealing (the message drop) ---------- */
+
+fn box_key(shared: &[u8; 32], epk: &[u8; 32], to: &[u8; 32]) -> XChaCha20Poly1305 {
+    let mut h = Sha256::new();
+    h.update(b"zetlyn portrait drop v1\0");
+    h.update(shared);
+    h.update(epk);
+    h.update(to);
+    let k: [u8; 32] = h.finalize().into();
+    XChaCha20Poly1305::new(&k.into())
+}
+
+/// Seals a message to a drop key (X25519, base64url): only the holder of its secret opens it.
+pub fn seal_to(drop_key: &str, plain: &[u8]) -> Result<String, String> {
+    let to: [u8; 32] = unb64(drop_key).and_then(|v| v.try_into().ok()).ok_or("not a drop key")?;
+    let mut eph = [0u8; 32];
+    OsRng.fill_bytes(&mut eph);
+    let epk = MontgomeryPoint::mul_base_clamped(eph).to_bytes();
+    let shared = MontgomeryPoint(to).mul_clamped(eph).to_bytes();
+    let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
+    let ct = box_key(&shared, &epk, &to).encrypt(&nonce, plain).map_err(|_| "could not seal")?;
+    let mut out = epk.to_vec();
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&ct);
+    Ok(b64(&out))
+}
+
+pub fn open_with(secret: &[u8; 32], sealed: &str) -> Result<Vec<u8>, String> {
+    let b = unb64(sealed).ok_or("not sealed")?;
+    if b.len() < 32 + 24 + 16 {
+        return Err("too short".into());
+    }
+    let epk: [u8; 32] = b[..32].try_into().unwrap();
+    let shared = MontgomeryPoint(epk).mul_clamped(*secret).to_bytes();
+    let to = drop_public(secret);
+    box_key(&shared, &epk, &to).decrypt(XNonce::from_slice(&b[32..56]), &b[56..]).map_err(|_| "cannot open (another key, or changed)".to_string())
+}
+
+/* ---------- the snapshot ---------- */
+
+/// One piece of a portrait's knowledge.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Entry {
+    /// `about` (a statement), a thing's kind, or `document`.
+    pub kind: String,
+    pub title: String,
+    pub text: String,
+}
+
+/// What goes out: everything a portrait knows, as of `published_at`, with the keys that sign it
+/// and that messages are sealed to, and its Agent Card (signed here, served as it is).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub v: u32,
+    pub handle: String,
+    pub name: String,
+    pub intro: String,
+    /// `public` (listed in the directory) or `link` (only for who has the address).
+    pub audience: String,
+    pub entries: Vec<Entry>,
+    pub published_at: i64,
+    pub key: String,
+    pub drop_key: String,
+    pub card: Value,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Envelope {
+    pub snapshot: Snapshot,
+    /// Ed25519 by `snapshot.key` over the snapshot in canonical form.
+    pub signature: String,
+}
+
+pub const MAX_ENTRIES: usize = 400;
+pub const MAX_BYTES: usize = 2 << 20;
+
+pub fn handle_ok(h: &str) -> bool {
+    (3..=32).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && !h.starts_with('-') && !h.ends_with('-')
+}
+
+pub fn canonical(v: &impl Serialize) -> Vec<u8> {
+    // serde_json's map keeps keys sorted (no "preserve_order"): one form for both sides.
+    serde_json::to_value(v).map(|v| serde_json::to_vec(&v).unwrap_or_default()).unwrap_or_default()
+}
+
+/// Checks an envelope: its form, its size, and that its own key signed it.
+pub fn verify(env: &Envelope) -> Result<(), String> {
+    let s = &env.snapshot;
+    if s.v != 1 {
+        return Err("unknown snapshot version".into());
+    }
+    if !handle_ok(&s.handle) {
+        return Err("a handle: 3 to 32 of a–z, 0–9 and -".into());
+    }
+    if !matches!(s.audience.as_str(), "public" | "link") {
+        return Err("audience: public or link".into());
+    }
+    if s.entries.len() > MAX_ENTRIES || canonical(s).len() > MAX_BYTES {
+        return Err("the profile is too large".into());
+    }
+    verify_sig(&s.key, &canonical(s), &env.signature).map_err(|_| "the signature does not hold".to_string())
+}
+
+pub fn verify_sig(key_b64: &str, msg: &[u8], sig_b64: &str) -> Result<(), ()> {
+    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    let k: [u8; 32] = unb64(key_b64).ok_or(())?.try_into().map_err(|_| ())?;
+    let s: [u8; 64] = unb64(sig_b64).ok_or(())?.try_into().map_err(|_| ())?;
+    VerifyingKey::from_bytes(&k).map_err(|_| ())?.verify(msg, &Signature::from_bytes(&s)).map_err(|_| ())
+}
+
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// base64url without padding.
+pub fn b64(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 4 / 3 + 3);
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..(c.len() + 1) {
+            out.push(B64[((n >> (18 - 6 * i)) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+pub fn unb64(s: &str) -> Option<Vec<u8>> {
+    let mut bits = 0u32;
+    let mut n = 0;
+    let mut out = vec![];
+    for ch in s.bytes().filter(|b| *b != b'=') {
+        let v = B64.iter().position(|b| *b == ch).or_else(|| match ch {
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        })? as u32;
+        bits = (bits << 6) | v;
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            out.push((bits >> n) as u8);
+            bits &= (1 << n) - 1;
+        }
+    }
+    Some(out)
+}
+
+pub fn day_string(days: i64) -> String {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_sealed_opens_only_with_its_key() {
+        let secret = [7u8; 32];
+        let to = b64(&drop_public(&secret));
+        let sealed = seal_to(&to, b"a question").unwrap();
+        assert_eq!(open_with(&secret, &sealed).unwrap(), b"a question");
+        assert!(open_with(&[8u8; 32], &sealed).is_err());
+        let mut b = unb64(&sealed).unwrap();
+        let last = b.len() - 1;
+        b[last] ^= 1;
+        assert!(open_with(&secret, &b64(&b)).is_err(), "a changed one does not open");
+    }
+
+    #[test]
+    fn a_profile_holds_only_with_its_own_signature() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let key = SigningKey::from_bytes(&[3u8; 32]);
+        let snapshot = Snapshot { v: 1, handle: "alex-example".into(), name: "Alex".into(), intro: "Hi".into(), audience: "public".into(), entries: vec![], published_at: 1, key: b64(key.verifying_key().as_bytes()), drop_key: String::new(), card: Value::Null };
+        let signature = b64(&key.sign(&canonical(&snapshot)).to_bytes());
+        let mut env = Envelope { snapshot, signature };
+        assert!(verify(&env).is_ok());
+        env.snapshot.intro = "Hi, I live at Hauptstr. 1".into();
+        assert!(verify(&env).is_err());
+        assert!(!handle_ok("-x") && !handle_ok("ab") && handle_ok("alex-example"));
+    }
+
+    #[test]
+    fn base64url_and_dates() {
+        assert_eq!(unb64(&b64(b"zetlyn relay")).unwrap(), b"zetlyn relay");
+        assert_eq!(day_string(20_443), "2025-12-21");
+    }
+}

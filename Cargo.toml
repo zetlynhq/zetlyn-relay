@@ -1,0 +1,28 @@
+[package]
+name = "zetlyn-relay"
+version = "0.0.1"
+edition = "2024"
+description = "The relay for Zetlyn's public agents: profiles, a directory, and requests and answers kept sealed. No model, no key of anyone's."
+license = "MIT"
+repository = "https://github.com/zetlynhq/zetlyn-relay"
+homepage = "https://zetlyn.com"
+publish = false
+
+[lib]
+name = "zetlyn_relay"
+path = "src/lib.rs"
+
+[[bin]]
+name = "zetlyn-relay"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11.3"
+hex = "0.4.3"
+chacha20poly1305 = "0.10"
+curve25519-dalek = "5"
+ed25519-dalek = "3"
