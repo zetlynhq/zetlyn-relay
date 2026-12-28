@@ -6,4 +6,5 @@
 pub mod core;
 pub mod devices;
 pub mod meet;
+pub mod shared;
 pub mod server;

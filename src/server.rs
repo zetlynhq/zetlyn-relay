@@ -473,6 +473,7 @@ async fn home(State(s): S, h: HeaderMap, Query(q): Query<Q>) -> Html<String> {
 pub fn router(dir: PathBuf) -> Router {
     let devices_dir = dir.clone();
     let meet_dir = dir.join("meet");
+    let shared_dir = dir.join("shared");
     let last_owner = std::fs::read(dir.join("owner-times.json")).ok().and_then(|b| serde_json::from_slice::<Vec<(String, String, i64)>>(&b).ok()).map(|v| v.into_iter().map(|(w, h, t)| ((w, h), t)).collect()).unwrap_or_default();
     let s = Arc::new(Server { dir, counts: Default::default(), last_owner: Mutex::new(last_owner), seen: Default::default(), write: Mutex::new(()) });
     Router::new()
@@ -492,6 +493,7 @@ pub fn router(dir: PathBuf) -> Router {
         .with_state(s)
         .merge(crate::devices::router(devices_dir))
         .merge(crate::meet::router(meet_dir))
+        .merge(crate::shared::router(shared_dir))
 }
 
 /// `zetlyn relay [PORT] [FOLDER]`: 7600 and `./relay` by default. Listens on this Mac only unless

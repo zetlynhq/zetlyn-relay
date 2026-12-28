@@ -38,6 +38,13 @@ private stays on that computer.
   or withdraws. Limits: 20 invitations and 60 answers a day per caller, 60 answers waiting per
   invitation, 8 / 4 KB, gone after at most 60 days. **The page** is `/t/` (`src/meet.html`,
   `meet.js`), under the same strict content policy, with one quiet line about Zetlyn.
+- **Shared matters** (`src/shared.rs`, Zetlyn's MILESTONE M3 3.2): one log of changes per matter,
+  sealed with a key that lives only in the matter's link (`/s/#<id>.<key>`); every member (a browser
+  with the link, or a Zetlyn that joined) holds a full copy and adds changes, each signed inside by
+  its author. The relay keeps sealed bytes and numbers them; only the maker's Zetlyn (a token, only
+  its hash kept) deletes the matter. Limits: 8 KB a change, 5,000 a matter, 20 new matters and 600
+  changes a day per caller; gone 400 days after the last change. **The page** is `/s/`
+  (`src/shared.html`, `shared.js`).
 - **Limits:** new profiles 10 a day per caller and 100,000 in all; reserved addresses (zetlyn,
   admin, …); 30 requests a day per caller and per asker for one profile, 200 waiting at most; a
   signed request counts once; owner requests are kept on disk, so none can be replayed after a

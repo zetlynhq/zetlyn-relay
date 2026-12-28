@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f2efe8">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>A shared matter</title>
+<style>
+:root{--ink:#16202a;--muted:#6b7280;--line:#d9d4c8;--bg:#f2efe8;--card:#fbfaf7;--signal:#d4471f;--ok:#2f7d4a}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:720px;font:16px/1.45 -apple-system,system-ui,sans-serif;color:var(--ink);background:var(--bg);padding:max(20px,env(safe-area-inset-top)) 16px 40px}
+h1{font-size:26px;line-height:1.15;margin:4px 0 6px;letter-spacing:-.02em}
+h2{font-size:18px;margin:22px 0 6px}
+.k{color:var(--muted);font-size:14px}
+.over{font:11px ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--signal)}
+.row{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line);background:#fff;margin:6px 0}
+.row .grow{flex:1;min-width:0}
+.row.done .t{text-decoration:line-through;color:var(--muted)}
+.row.due{border-left:4px solid var(--signal)}
+.row input[type=checkbox]{width:22px;height:22px;margin:0}
+button{font:inherit;padding:9px 14px;border:1px solid var(--ink);background:var(--ink);color:#fff;margin:6px 6px 0 0;cursor:pointer}
+button.quiet{background:transparent;color:var(--ink)}
+button.small{padding:5px 10px;font-size:14px;margin:0}
+input[type=text],input[type=date],input[type=time],textarea,select{font:inherit;padding:9px;border:1px solid var(--line);background:#fff}
+.add{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.add input[type=text]{flex:1;min-width:160px}
+.err{color:var(--signal)}
+.log{font-size:14px;color:var(--muted)}
+footer{margin-top:36px;font-size:13px;color:var(--muted)}
+footer a{color:var(--muted)}
+</style>
+</head>
+<body>
+<main id="app"><p class="k">Opening the shared matter…</p></main>
+<p class="k" id="msg" role="status"></p>
+<footer>Kept with <a href="https://zetlyn.com" rel="noopener">Zetlyn</a>, a personal AI that works on its owner’s own computer. Everything here is encrypted in your browser with the key in this link; the server sees nothing readable. Whoever has the link can read and change it: share it only with the people it is for.</footer>
+<script src="/s/shared.js"></script>
+</body>
+</html>
