@@ -30,6 +30,14 @@ private stays on that computer.
   and attacks it 33 ways. **The phone's page** is `/m/` (`src/phone.html`, `phone.js`, `phone-sw.js`):
   it makes the phone's keys and a passkey, pairs, shows Today, the week and Ahead, asks the passkey
   before every decision, and switches on notifications; served under a strict content policy.
+- **Finding a time** (`src/meet.rs`, Zetlyn's MILESTONE M3 3.1): a person's Zetlyn leaves an
+  invitation sealed with a key that lives only in the link's fragment (`/t/#<id>.<key>`), which
+  browsers never send; the invitee's browser opens it, and seals the answer to a key only the
+  inviter's Zetlyn holds (X25519 + AES-256-GCM); the agreed time is sealed with the link's key
+  again. Only the inviter's Zetlyn (a token, only its hash kept) takes the answers, sets the outcome
+  or withdraws. Limits: 20 invitations and 60 answers a day per caller, 60 answers waiting per
+  invitation, 8 / 4 KB, gone after at most 60 days. **The page** is `/t/` (`src/meet.html`,
+  `meet.js`), under the same strict content policy, with one quiet line about Zetlyn.
 - **Limits:** new profiles 10 a day per caller and 100,000 in all; reserved addresses (zetlyn,
   admin, …); 30 requests a day per caller and per asker for one profile, 200 waiting at most; a
   signed request counts once; owner requests are kept on disk, so none can be replayed after a

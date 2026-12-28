@@ -107,6 +107,27 @@ pub fn open_web(secret: &[u8; 32], sealed: &str) -> Result<Vec<u8>, String> {
     web_key(&shared, &epk, &drop_public(secret)).decrypt(aes_gcm::Nonce::from_slice(&b[32..44]), &b[44..]).map_err(|_| "cannot open (another key, or changed)".to_string())
 }
 
+/// Sealed with a key both sides hold (the key in an invitation link's fragment, which never reaches
+/// the relay): IV (12) ‖ AES-256-GCM ciphertext and tag, base64url. A browser opens it with WebCrypto.
+pub fn seal_sym(key: &[u8; 32], plain: &[u8]) -> Result<String, String> {
+    use aes_gcm::{KeyInit as _, aead::Aead as _};
+    let mut iv = [0u8; 12];
+    OsRng.fill_bytes(&mut iv);
+    let ct = aes_gcm::Aes256Gcm::new(key.into()).encrypt(aes_gcm::Nonce::from_slice(&iv), plain).map_err(|_| "could not seal")?;
+    let mut out = iv.to_vec();
+    out.extend_from_slice(&ct);
+    Ok(b64(&out))
+}
+
+pub fn open_sym(key: &[u8; 32], sealed: &str) -> Result<Vec<u8>, String> {
+    use aes_gcm::{KeyInit as _, aead::Aead as _};
+    let b = unb64(sealed).ok_or("not sealed")?;
+    if b.len() < 12 + 16 {
+        return Err("too short".into());
+    }
+    aes_gcm::Aes256Gcm::new(key.into()).decrypt(aes_gcm::Nonce::from_slice(&b[..12]), &b[12..]).map_err(|_| "cannot open (another key, or changed)".to_string())
+}
+
 /// Seals an answer to whatever reply key the asker gave: a browser's (`web1:…`) or an agent's.
 pub fn seal(reply_key: &str, plain: &[u8]) -> Result<String, String> {
     match reply_key.strip_prefix(WEB) {
