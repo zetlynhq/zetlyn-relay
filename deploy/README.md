@@ -2,7 +2,7 @@
 
 The server is n1 (`root@zetlyn.com`, Ubuntu 24.04, x86_64). The relay is `/srv/zetlyn-relay/zetlyn-relay`,
 its data `/var/lib/zetlyn-relay` (the systemd unit's StateDirectory); it listens on
-`127.0.0.1:7600` and Caddy hands it `/p/*`, `/api/portraits*` and `/agents` (the Caddyfile is in
+`127.0.0.1:7600` and Caddy hands it `/p/*`, `/api/portraits*`, `/agents`, `/m/*` and `/api/ch/*` (the Caddyfile is in
 the website's repository).
 
 ```sh
