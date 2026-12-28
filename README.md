@@ -47,6 +47,9 @@ private stays on that computer.
   browser or Zetlyn and kept as sealed bytes under a random name: 10 MB each, 50 MB a matter, 40 a
   day per caller. **The page** is `/s/`
   (`src/shared.html`, `shared.js`).
+- **A domain that proves who it is** (Zetlyn's MILESTONE M5): a profile may name its owner's website;
+  the relay checks at publish that `https://<domain>/.well-known/zetlyn-agent.txt` names the
+  profile's key (4 KB at most, no redirects) and shows ✓ the domain in the directory.
 - **Limits:** new profiles 10 a day per caller and 100,000 in all; reserved addresses (zetlyn,
   admin, …); 30 requests a day per caller and per asker for one profile, 200 waiting at most; a
   signed request counts once; owner requests are kept on disk, so none can be replayed after a

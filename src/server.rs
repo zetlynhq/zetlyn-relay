@@ -164,10 +164,43 @@ fn base(h: &HeaderMap) -> String {
 }
 
 /// Publish or replace: only by the key that first published this handle, only newer.
+/// Whether a domain proves a key: its `/.well-known/zetlyn-agent.txt` (at most 4 KB, no redirects)
+/// names the key. https only; plain http only for a domain on this computer when testing
+/// (`ZETLYN_RELAY_TEST_HTTP=1`).
+pub async fn domain_proves(domain: &str, key: &str) -> bool {
+    let d = domain.trim().to_lowercase();
+    let local = d.starts_with("127.0.0.1:") || d.starts_with("localhost:");
+    if d.is_empty() || !d.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':')) || (local && std::env::var("ZETLYN_RELAY_TEST_HTTP").as_deref() != Ok("1")) {
+        return false;
+    }
+    let url = format!("{}://{d}/.well-known/zetlyn-agent.txt", if local { "http" } else { "https" });
+    let Ok(c) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).redirect(reqwest::redirect::Policy::none()).build() else { return false };
+    let Ok(r) = c.get(url).send().await else { return false };
+    if !r.status().is_success() || r.content_length().is_some_and(|n| n > 4096) {
+        return false;
+    }
+    let Ok(b) = r.bytes().await else { return false };
+    b.len() <= 4096 && String::from_utf8_lossy(&b).split_whitespace().any(|w| w == key)
+}
+
+fn proof_path(s: &Server, handle: &str) -> PathBuf {
+    s.dir.join("proofs").join(format!("{handle}.json"))
+}
+
+/// The proof kept for a profile's domain, if it still names that domain: `{domain, at}`.
+fn proof(s: &Server, handle: &str, domain: &str) -> Value {
+    if domain.is_empty() {
+        return Value::Null;
+    }
+    std::fs::read(proof_path(s, handle)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(|v| v["domain"] == json!(domain) && v["ok"] == json!(true)).map(|v| json!({ "domain": v["domain"], "at": v["at"] })).unwrap_or(Value::Null)
+}
+
 async fn publish(State(s): S, ConnectInfo(a): ConnectInfo<SocketAddr>, h: HeaderMap, Json(env): Json<Envelope>) -> Response {
     if let Err(e) = portrait::verify(&env) {
         return err(StatusCode::BAD_REQUEST, &e);
     }
+    // A domain it names is checked now (outside the write lock): its proof is kept beside it.
+    let proved = if env.snapshot.domain.is_empty() { None } else { Some(domain_proves(&env.snapshot.domain, &env.snapshot.key).await) };
     let handle = env.snapshot.handle.clone();
     if RESERVED.contains(&handle.as_str()) {
         return err(StatusCode::CONFLICT, "this address is reserved");
@@ -197,7 +230,16 @@ async fn publish(State(s): S, ConnectInfo(a): ConnectInfo<SocketAddr>, h: Header
     if std::fs::write(&tmp, serde_json::to_vec(&env).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, s.file(&handle))).is_err() {
         return err(StatusCode::INTERNAL_SERVER_ERROR, "could not keep it");
     }
-    Json(json!({ "ok": true, "url": format!("{}/p/{handle}", base(&h)) })).into_response()
+    match proved {
+        Some(ok) => {
+            let _ = std::fs::create_dir_all(s.dir.join("proofs"));
+            let _ = std::fs::write(proof_path(&s, &handle), json!({ "domain": env.snapshot.domain, "ok": ok, "at": now() }).to_string());
+        }
+        None => {
+            let _ = std::fs::remove_file(proof_path(&s, &handle));
+        }
+    }
+    Json(json!({ "ok": true, "url": format!("{}/p/{handle}", base(&h)), "domain_proved": proved })).into_response()
 }
 
 async fn withdraw(State(s): S, Path(handle): Path<String>, Json(b): Json<Value>) -> Response {
@@ -286,7 +328,7 @@ fn directory(s: &Server, q: &str, b: &str) -> Vec<Value> {
             let p = &e.snapshot;
             let hay = format!("{} {} {}", p.name, p.intro, p.entries.iter().map(|x| format!("{} {}", x.title, x.text.chars().take(400).collect::<String>())).collect::<Vec<_>>().join(" ")).to_lowercase();
             let score = words.iter().filter(|w| hay.contains(w.as_str())).count();
-            (words.is_empty() || score > 0).then(|| (score, json!({ "handle": p.handle, "name": p.name, "intro": p.intro.chars().take(300).collect::<String>(), "as_of": p.published_at, "entries": p.entries.len(), "url": format!("{b}/p/{}", p.handle), "card": format!("{b}/p/{}/.well-known/agent-card.json", p.handle) })))
+            (words.is_empty() || score > 0).then(|| (score, json!({ "handle": p.handle, "name": p.name, "intro": p.intro.chars().take(300).collect::<String>(), "as_of": p.published_at, "entries": p.entries.len(), "url": format!("{b}/p/{}", p.handle), "card": format!("{b}/p/{}/.well-known/agent-card.json", p.handle), "verified": proof(s, &p.handle, &p.domain) })))
         })
         .collect();
     out.sort_by(|a, b| b.0.cmp(&a.0));
@@ -459,7 +501,7 @@ document.getElementById('send').onclick=async()=>{{const r=await post('/p/{h}/me
 async fn home(State(s): S, h: HeaderMap, Query(q): Query<Q>) -> Html<String> {
     let rows: String = directory(&s, &q.q, &base(&h))
         .iter()
-        .map(|p| format!(r#"<div class="box"><a href="/p/{h}"><b>{n}</b></a><div class="k">{i}</div></div>"#, h = esc(p["handle"].as_str().unwrap_or("")), n = esc(p["name"].as_str().unwrap_or("")), i = esc(p["intro"].as_str().unwrap_or(""))))
+        .map(|p| format!(r#"<div class="box"><a href="/p/{h}"><b>{n}</b></a>{v}<div class="k">{i}</div></div>"#, h = esc(p["handle"].as_str().unwrap_or("")), n = esc(p["name"].as_str().unwrap_or("")), i = esc(p["intro"].as_str().unwrap_or("")), v = p["verified"]["domain"].as_str().map(|d| format!(r#" <span class="k" title="Its website names this agent's key">✓ {}</span>"#, esc(d))).unwrap_or_default()))
         .collect();
     Html(format!(
         r#"<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Public agents</title><style>{STYLE}</style>

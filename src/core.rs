@@ -162,6 +162,11 @@ pub struct Snapshot {
     pub key: String,
     pub drop_key: String,
     pub card: Value,
+    /// A domain that proves who this is (Zetlyn's MILESTONE M5, decided 2026-12-28): its
+    /// `/.well-known/zetlyn-agent.txt` names this key. Empty: none (and left out of the signed
+    /// form, so profiles without one keep their signatures).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub domain: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -304,7 +309,7 @@ mod tests {
     fn a_profile_holds_only_with_its_own_signature() {
         use ed25519_dalek::{Signer, SigningKey};
         let key = SigningKey::from_bytes(&[3u8; 32]);
-        let snapshot = Snapshot { v: 1, handle: "alex-example".into(), name: "Alex".into(), intro: "Hi".into(), audience: "public".into(), entries: vec![], published_at: 1, key: b64(key.verifying_key().as_bytes()), drop_key: String::new(), card: Value::Null };
+        let snapshot = Snapshot { v: 1, handle: "alex-example".into(), name: "Alex".into(), intro: "Hi".into(), audience: "public".into(), entries: vec![], published_at: 1, key: b64(key.verifying_key().as_bytes()), drop_key: String::new(), card: Value::Null, domain: String::new() };
         let signature = b64(&key.sign(&canonical(&snapshot)).to_bytes());
         let mut env = Envelope { snapshot, signature };
         assert!(verify(&env).is_ok());
