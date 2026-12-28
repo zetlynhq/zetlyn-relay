@@ -72,13 +72,15 @@
   const today = () => new Date().toISOString().slice(0, 10);
   const soon = d => d && d <= new Date(Date.now() + 3 * 86400e3).toISOString().slice(0, 10);
   const day = d => d ? new Date(d + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) : '';
-  const what = o => { let b = {}; try { b = JSON.parse(o.body); } catch {} return o.kind === 'title' ? `named it “${b.text}”` : `${o.del ? 'removed' : 'set'} ${o.kind === 'task' ? 'the task' : o.kind === 'date' ? 'the date' : 'a note'}${b.title || b.text ? ' “' + String(b.title || b.text).slice(0, 60) + '”' : ''}${o.kind === 'task' && b.done ? ' (done)' : ''}`; };
+  const what = o => { let b = {}; try { b = JSON.parse(o.body); } catch {} return o.kind === 'title' ? `named it “${b.text}”` : `${o.del ? 'removed' : o.kind === 'doc' ? 'added' : 'set'} ${o.kind === 'task' ? 'the task' : o.kind === 'date' ? 'the date' : o.kind === 'doc' ? 'a document' : 'a note'}${b.title || b.text || b.name ? ' “' + String(b.title || b.text || b.name).slice(0, 60) + '”' : ''}${o.kind === 'task' && b.done ? ' (done)' : ''}`; };
 
   function render() {
     const s = state();
     const dates = s.items.filter(i => i.kind === 'date').sort((a, b) => (a.day + (a.time || '')).localeCompare(b.day + (b.time || '')));
     const tasks = s.items.filter(i => i.kind === 'task').sort((a, b) => (a.done - b.done) || (a.due || '9').localeCompare(b.due || '9'));
     const notes = s.items.filter(i => i.kind === 'note').sort((a, b) => b.at - a.at);
+    const docs = s.items.filter(i => i.kind === 'doc').sort((a, b) => b.at - a.at);
+    const size = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
     const ed = i => editing === i.id;
     const row = (i, body, acts) => `<div class="row ${i.kind === 'task' && i.done ? 'done' : ''} ${!(i.kind === 'task' && i.done) && soon(i.day || i.due) ? 'due' : ''}">${body}<span>${acts}</span></div>`;
     const actions = i => `<button class="small quiet" data-edit="${i.id}">change</button> <button class="small quiet" data-del="${i.id}" data-kind="${i.kind}">remove</button>`;
@@ -96,6 +98,8 @@
       <div class="add" data-form="" data-kind="task"><input type="text" name="title" placeholder="What needs doing"><input type="text" name="who" placeholder="who" value="${esc(ME.name)}" style="max-width:130px"><input type="date" name="due"><button class="small">Add</button></div>
       <h2>Notes</h2>${notes.map(noteRow).join('') || '<p class="k">None yet.</p>'}
       <div class="add" data-form="" data-kind="note"><textarea name="text" placeholder="A note for everyone" style="flex:1"></textarea><button class="small">Add</button></div>
+      <h2>Documents</h2>${docs.map(i => row(i, `<div class="grow"><b class="t">${esc(i.name)}</b><div class="k">${esc(size(i.size || 0))} · ${esc(i.by)}</div></div>`, `<button class="small quiet" data-get="${i.id}">Download</button> <button class="small quiet" data-del="${i.id}" data-kind="doc">remove</button>`)).join('') || '<p class="k">None yet.</p>'}
+      <div class="add"><input type="file" id="docfile"><span class="k">Encrypted here before it leaves this browser; at most 10 MB.</span></div>
       <h2>Changes</h2><div class="log">${[...OPS].filter(o => o.ok).sort((a, b) => b.at - a.at).slice(0, 30).map(o => `<div>${esc(new Date(o.at).toLocaleString())} · <b>${esc(o.by.name)}</b> ${esc(what(o))}</div>`).join('')}${bad ? `<div class="err">${bad} change(s) not shown: their signature does not hold.</div>` : ''}</div>`;
   }
 
@@ -104,7 +108,29 @@
     try {
       if (t.dataset.edit) { editing = t.dataset.edit; render(); return; }
       if (t.dataset.cancel) { editing = null; render(); return; }
-      if (t.dataset.del) { if (!confirm('Remove it for everyone?')) return; await change(t.dataset.del, t.dataset.kind, {}, true); render(); return; }
+      if (t.dataset.del) {
+        if (!confirm('Remove it for everyone?')) return;
+        const old = state().items.find(i => i.id === t.dataset.del);
+        await change(t.dataset.del, t.dataset.kind, {}, true);
+        if (old && old.kind === 'doc' && old.file) await fetch('/api/sm/' + id + '/files/' + old.file + '/delete', { method: 'POST' });
+        render(); return;
+      }
+      if (t.dataset.get) {
+        const d = state().items.find(i => i.id === t.dataset.get); if (!d) return;
+        $('msg').textContent = 'Fetching and opening ' + d.name + '…';
+        const r = await fetch('/api/sm/' + id + '/files/' + d.file, { cache: 'no-store' });
+        if (!r.ok) throw new Error('the document is not there any more');
+        const b = new Uint8Array(await r.arrayBuffer());
+        const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12) }, KEY, b.slice(12)));
+        const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', plain))].map(x => x.toString(16).padStart(2, '0')).join('');
+        if (hash !== d.sha) throw new Error('the document does not match what was shared');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([plain], { type: d.type || 'application/octet-stream' }));
+        a.download = d.name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+        $('msg').textContent = '';
+        return;
+      }
       if (t.tagName === 'BUTTON' && t.closest('[data-form]')) {
         const f = t.closest('[data-form]'), kind = f.dataset.kind, v = n => (f.querySelector(`[name=${n}]`) || {}).value || '';
         const s = state(), old = s.items.find(i => i.id === f.dataset.form) || {};
@@ -118,6 +144,24 @@
     } catch (err) { $('msg').textContent = err.message; }
   });
   document.addEventListener('change', async e => {
+    if (e.target.id === 'docfile') {
+      const f = e.target.files[0]; if (!f) return;
+      try {
+        if (f.size > 10 * 1024 * 1024) throw new Error('at most 10 MB');
+        $('msg').textContent = 'Encrypting and adding ' + f.name + '…';
+        const plain = new Uint8Array(await f.arrayBuffer());
+        const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', plain))].map(x => x.toString(16).padStart(2, '0')).join('');
+        const iv = rnd(12);
+        const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, KEY, plain));
+        const sealed = new Uint8Array(12 + ct.length); sealed.set(iv); sealed.set(ct, 12);
+        const r = await fetch('/api/sm/' + id + '/files', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: sealed });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || 'not added');
+        await change(b64(rnd(9)), 'doc', { name: f.name.slice(0, 120), size: f.size, type: (f.type || '').slice(0, 80), file: d.file, sha }, false);
+        $('msg').textContent = 'Added.'; render();
+      } catch (err) { $('msg').textContent = err.message; }
+      return;
+    }
     const d = e.target.dataset.done; if (!d) return;
     const i = state().items.find(x => x.id === d); if (!i) return;
     try { await change(d, 'task', { title: i.title, who: i.who, due: i.due, done: e.target.checked }, false); render(); } catch (err) { $('msg').textContent = err.message; }

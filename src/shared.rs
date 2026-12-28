@@ -9,7 +9,10 @@
 //! - **Limits:** 8 KB a change, 5,000 changes a matter, 20 new matters and 600 changes a day per
 //!   caller; a matter is gone 400 days after its last change.
 //!
-//! Folder: `shared/<id>/meta.json`, `shared/<id>/ops/<n>.json`.
+//! - **Documents** (3.2b) are sealed in the member's browser or Zetlyn with the matter's key and kept
+//!   here as sealed bytes under a random name; a change in the log says what each is.
+//!
+//! Folder: `shared/<id>/meta.json`, `shared/<id>/ops/<n>.json`, `shared/<id>/files/<fid>`.
 
 use std::{
     collections::HashMap,
@@ -36,6 +39,10 @@ const MAX_MATTERS: usize = 100_000;
 const CREATE_PER_DAY: u32 = 20;
 const OPS_PER_DAY: u32 = 600;
 const KEEP_DAYS: i64 = 400;
+/// Documents (3.2b): sealed files of at most 10 MB, 50 MB a matter, 40 a day per caller.
+const FILE_BYTES: usize = 10 * 1024 * 1024 + 64;
+const MATTER_BYTES: u64 = 50 * 1024 * 1024;
+const FILES_PER_DAY: u32 = 40;
 /// Changes given at most in one fetch.
 const PAGE: u64 = 500;
 
@@ -174,6 +181,63 @@ async fn delete(State(s): S, Path(id): Path<String>, Json(b): Json<Value>) -> Re
     Json(json!({ "ok": true })).into_response()
 }
 
+fn fid_ok(f: &str) -> bool {
+    f.len() == 22 && portrait::unb64(f).is_some_and(|b| b.len() == 16)
+}
+
+/// A member leaves a sealed document (IV ‖ AES-256-GCM, as raw bytes); its name is random.
+async fn put_file(State(s): S, ConnectInfo(a): ConnectInfo<SocketAddr>, h: HeaderMap, Path(id): Path<String>, body: axum::body::Bytes) -> Response {
+    if body.len() < 28 || body.len() > FILE_BYTES {
+        return err(StatusCode::BAD_REQUEST, "a sealed document of at most 10 MB");
+    }
+    if !s.count(&who(&a, &h), "file", FILES_PER_DAY) {
+        return err(StatusCode::TOO_MANY_REQUESTS, "enough documents for today");
+    }
+    let _w = s.write.lock().unwrap();
+    let Some(mut m) = s.meta(&id) else { return err(StatusCode::NOT_FOUND, "no such matter (or it ended)") };
+    let used = m["bytes"].as_u64().unwrap_or(0);
+    if used + body.len() as u64 > MATTER_BYTES {
+        return err(StatusCode::INSUFFICIENT_STORAGE, "this matter holds 50 MB of documents at most");
+    }
+    let mut r = [0u8; 16];
+    portrait::random(&mut r);
+    let fid = portrait::b64(&r);
+    let dir = s.path(&id).join("files");
+    if std::fs::create_dir_all(&dir).is_err() || std::fs::write(dir.join(&fid), &body).is_err() {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "could not keep it");
+    }
+    m["bytes"] = json!(used + body.len() as u64);
+    m["touched"] = json!(now());
+    let _ = s.save_meta(&id, &m);
+    Json(json!({ "ok": true, "file": fid })).into_response()
+}
+
+async fn get_file(State(s): S, Path((id, fid)): Path<(String, String)>) -> Response {
+    if s.meta(&id).is_none() || !fid_ok(&fid) {
+        return err(StatusCode::NOT_FOUND, "no such document");
+    }
+    match std::fs::read(s.path(&id).join("files").join(&fid)) {
+        Ok(b) => ([("content-type", "application/octet-stream"), ("cache-control", "no-store")], b).into_response(),
+        Err(_) => err(StatusCode::NOT_FOUND, "no such document"),
+    }
+}
+
+/// A member removes a document (everyone may change everything): its sealed bytes leave the relay.
+async fn delete_file(State(s): S, Path((id, fid)): Path<(String, String)>) -> Response {
+    let _w = s.write.lock().unwrap();
+    let Some(mut m) = s.meta(&id) else { return err(StatusCode::NOT_FOUND, "no such matter (or it ended)") };
+    if !fid_ok(&fid) {
+        return err(StatusCode::NOT_FOUND, "no such document");
+    }
+    let p = s.path(&id).join("files").join(&fid);
+    let size = std::fs::metadata(&p).map(|x| x.len()).unwrap_or(0);
+    if std::fs::remove_file(&p).is_ok() {
+        m["bytes"] = json!(m["bytes"].as_u64().unwrap_or(0).saturating_sub(size));
+        let _ = s.save_meta(&id, &m);
+    }
+    Json(json!({ "ok": true })).into_response()
+}
+
 const SHARED_HTML: &str = include_str!("shared.html");
 const SHARED_JS: &str = include_str!("shared.js");
 
@@ -198,6 +262,9 @@ pub fn router(dir: PathBuf) -> Router {
         .route("/api/sm", post(create))
         .route("/api/sm/{id}/ops", get(list).post(add).layer(axum::extract::DefaultBodyLimit::max(16 * 1024)))
         .route("/api/sm/{id}/delete", post(delete))
+        .route("/api/sm/{id}/files", post(put_file).layer(axum::extract::DefaultBodyLimit::max(FILE_BYTES + 1024)))
+        .route("/api/sm/{id}/files/{fid}", get(get_file))
+        .route("/api/sm/{id}/files/{fid}/delete", post(delete_file))
         .route("/s", get(|| async { axum::response::Redirect::permanent("/s/") }))
         .route("/s/", get(|| async { page("text/html; charset=utf-8", SHARED_HTML) }))
         .route("/s/shared.js", get(|| async { page("text/javascript; charset=utf-8", SHARED_JS) }))

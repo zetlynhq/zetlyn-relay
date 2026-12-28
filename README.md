@@ -43,7 +43,9 @@ private stays on that computer.
   with the link, or a Zetlyn that joined) holds a full copy and adds changes, each signed inside by
   its author. The relay keeps sealed bytes and numbers them; only the maker's Zetlyn (a token, only
   its hash kept) deletes the matter. Limits: 8 KB a change, 5,000 a matter, 20 new matters and 600
-  changes a day per caller; gone 400 days after the last change. **The page** is `/s/`
+  changes a day per caller; gone 400 days after the last change. Documents are sealed in the member's
+  browser or Zetlyn and kept as sealed bytes under a random name: 10 MB each, 50 MB a matter, 40 a
+  day per caller. **The page** is `/s/`
   (`src/shared.html`, `shared.js`).
 - **Limits:** new profiles 10 a day per caller and 100,000 in all; reserved addresses (zetlyn,
   admin, …); 30 requests a day per caller and per asker for one profile, 200 waiting at most; a
