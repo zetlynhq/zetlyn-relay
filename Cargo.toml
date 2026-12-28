@@ -27,3 +27,6 @@ chacha20poly1305 = "0.10"
 aes-gcm = "0.10"
 curve25519-dalek = "5"
 ed25519-dalek = "3"
+# Notifications without content (Web Push, VAPID: RFC 8292) to the push services only.
+p256 = { version = "0.13", features = ["ecdsa"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }

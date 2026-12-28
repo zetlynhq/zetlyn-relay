@@ -19,6 +19,15 @@ private stays on that computer.
   agent (Ed25519 and X25519 keys from WebCrypto), the question goes as a signed request, and the
   answer comes back sealed to that browser (X25519 + AES-256-GCM, which browsers open with
   WebCrypto). Browsers without that crypto can leave a plain message, sealed the same way.
+- **Your devices' channel** (`src/devices.rs`): a phone you paired reaches your Zetlyn through the
+  relay, end to end encrypted. Zetlyn sets its channel, signed: the key to seal to, how long
+  messages wait (*live*: two minutes; *keep*: seven days), the devices it paired, a pairing it waits
+  for. Pairing: Zetlyn's QR code carries a token for the relay (one pairing, ten minutes, only its
+  hash is kept) and a secret only Zetlyn checks, so the relay cannot pair a device of its own. A
+  paired device sends sealed and signed; Zetlyn fetches and answers sealed to that device; fetched,
+  messages leave the relay. Notifications carry no content: an empty Web Push, signed with the
+  relay's VAPID key (`vapid.key`, made once), only to known push services. `tests/devices.py` uses
+  and attacks it 33 ways.
 - **Limits:** new profiles 10 a day per caller and 100,000 in all; reserved addresses (zetlyn,
   admin, …); 30 requests a day per caller and per asker for one profile, 200 waiting at most; a
   signed request counts once; owner requests are kept on disk, so none can be replayed after a
