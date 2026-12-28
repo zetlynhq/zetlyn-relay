@@ -27,7 +27,9 @@ private stays on that computer.
   paired device sends sealed and signed; Zetlyn fetches and answers sealed to that device; fetched,
   messages leave the relay. Notifications carry no content: an empty Web Push, signed with the
   relay's VAPID key (`vapid.key`, made once), only to known push services. `tests/devices.py` uses
-  and attacks it 33 ways.
+  and attacks it 33 ways. **The phone's page** is `/m/` (`src/phone.html`, `phone.js`, `phone-sw.js`):
+  it makes the phone's keys and a passkey, pairs, shows Today, the week and Ahead, asks the passkey
+  before every decision, and switches on notifications; served under a strict content policy.
 - **Limits:** new profiles 10 a day per caller and 100,000 in all; reserved addresses (zetlyn,
   admin, …); 30 requests a day per caller and per asker for one profile, 200 waiting at most; a
   signed request counts once; owner requests are kept on disk, so none can be replayed after a

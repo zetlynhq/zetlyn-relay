@@ -446,6 +446,27 @@ fn vapid_key(dir: &std::path::Path) -> p256::ecdsa::SigningKey {
     }
 }
 
+/// The phone's page (`/m/`), its script, its service worker and manifest: only from here, nothing
+/// from elsewhere, never framed, no referrer.
+const PHONE_HTML: &str = include_str!("phone.html");
+const PHONE_JS: &str = include_str!("phone.js");
+const PHONE_SW: &str = include_str!("phone-sw.js");
+const PHONE_MANIFEST: &str = r##"{"name":"Zetlyn","short_name":"Zetlyn","start_url":"/m/","scope":"/m/","display":"standalone","background_color":"#f2efe8","theme_color":"#f2efe8"}"##;
+
+fn page(kind: &'static str, body: &'static str) -> Response {
+    (
+        [
+            ("content-type", kind),
+            ("cache-control", "no-cache"),
+            ("content-security-policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+            ("x-content-type-options", "nosniff"),
+            ("referrer-policy", "no-referrer"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
 pub fn router(dir: PathBuf) -> Router {
     let s = Arc::new(Channels {
         vapid: vapid_key(&dir),
@@ -465,6 +486,12 @@ pub fn router(dir: PathBuf) -> Router {
         .route("/api/ch/{ch}/fetch", post(fetch))
         .route("/api/ch/{ch}/subscribe", post(subscribe))
         .route("/api/ch/{ch}/notify", post(notify))
+        .route("/m", get(|| async { axum::response::Redirect::permanent("/m/") }))
+        .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
+        .route("/m/", get(|| async { page("text/html; charset=utf-8", PHONE_HTML) }))
+        .route("/m/app.js", get(|| async { page("text/javascript; charset=utf-8", PHONE_JS) }))
+        .route("/m/sw.js", get(|| async { page("text/javascript; charset=utf-8", PHONE_SW) }))
+        .route("/m/manifest.webmanifest", get(|| async { page("application/manifest+json", PHONE_MANIFEST) }))
         .with_state(s)
 }
 
