@@ -50,6 +50,10 @@ private stays on that computer.
 - **A domain that proves who it is** (Zetlyn's MILESTONE M5): a profile may name its owner's website;
   the relay checks at publish that `https://<domain>/.well-known/zetlyn-agent.txt` names the
   profile's key (4 KB at most, no redirects) and shows ✓ the domain in the directory.
+- **Ready starts and block apps to find** (`src/catalog.rs`, Zetlyn's MILESTONE M5): entries signed
+  by their author's key wait until the founder approves them (`/catalog/review`, with a token whose
+  SHA-256 alone the relay knows: `ZETLYN_RELAY_ADMIN_SHA256`; unset, nothing is approved); listed
+  ones are searchable at `/api/catalog`. 8 MB an entry, 10 a day per caller. No payments.
 - **Limits:** new profiles 10 a day per caller and 100,000 in all; reserved addresses (zetlyn,
   admin, …); 30 requests a day per caller and per asker for one profile, 200 waiting at most; a
   signed request counts once; owner requests are kept on disk, so none can be replayed after a
