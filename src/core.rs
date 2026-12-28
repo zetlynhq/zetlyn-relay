@@ -59,6 +59,12 @@ pub fn open_with(secret: &[u8; 32], sealed: &str) -> Result<Vec<u8>, String> {
 /// A reply key from a browser (a visitor on a profile page, without an agent): X25519 like the
 /// others, but sealed with AES-256-GCM, which every browser can open with WebCrypto (XChaCha20
 /// it cannot).
+/// Random bytes from the operating system (macOS, Linux and Windows alike; not `/dev/urandom`,
+/// which Windows does not have).
+pub fn random(buf: &mut [u8]) {
+    OsRng.fill_bytes(buf);
+}
+
 pub const WEB: &str = "web1:";
 
 fn web_key(shared: &[u8; 32], epk: &[u8; 32], to: &[u8; 32]) -> aes_gcm::Aes256Gcm {
@@ -250,6 +256,15 @@ pub fn day_string(days: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn random_bytes_come_from_the_system() {
+        let (mut a, mut b) = ([0u8; 32], [0u8; 32]);
+        random(&mut a);
+        random(&mut b);
+        assert_ne!(a, [0u8; 32]);
+        assert_ne!(a, b);
+    }
 
     #[test]
     fn what_is_sealed_opens_only_with_its_key() {

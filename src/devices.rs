@@ -89,9 +89,8 @@ fn dev(key: &str) -> String {
 }
 
 fn random_id() -> String {
-    use std::io::Read;
     let mut b = [0u8; 12];
-    let _ = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b));
+    portrait::random(&mut b);
     hex::encode(b)
 }
 
@@ -430,9 +429,8 @@ fn vapid_key(dir: &std::path::Path) -> p256::ecdsa::SigningKey {
         return k;
     }
     loop {
-        use std::io::Read;
         let mut b = [0u8; 32];
-        let _ = std::fs::File::open("/dev/urandom").and_then(|mut r| r.read_exact(&mut b));
+        portrait::random(&mut b);
         if let Ok(k) = p256::ecdsa::SigningKey::from_slice(&b) {
             let _ = std::fs::create_dir_all(dir);
             let _ = std::fs::write(&f, hex::encode(b));

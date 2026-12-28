@@ -421,8 +421,8 @@ async fn a2a(State(s): S, ConnectInfo(a): ConnectInfo<SocketAddr>, Path(handle):
 
 /// Random bytes for task ids.
 fn getrandom_fill(b: &mut [u8]) -> Result<(), ()> {
-    use std::io::Read;
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(b)).map_err(|_| ())
+    portrait::random(b);
+    Ok(())
 }
 
 fn esc(s: &str) -> String {
